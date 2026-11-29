@@ -145,15 +145,44 @@ def main():
     meta = dict(run=stamp, started=int(now.timestamp()), finished=int(time.time()), works=len(rows), listed=len(ids),
                 full=full, calls=up.calls, throttled=up.throttled, failed=up.failed)
     put(f"{CFG['out_dir']}/{now:%Y-%m-%d}/{stamp}.csv.gz", body, f"sample {stamp}")
+    append_daily(f"{CFG['out_dir']}/daily/{now:%Y-%m-%d}.csv.gz", rows, f"daily {stamp}")
     print(json.dumps(meta))
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
         f.write(json.dumps(meta) + "\n")
 
 
+def _gh():
+    return os.environ["DATA_REPO"], {"authorization": f"Bearer {os.environ['DATA_TOKEN']}", "accept": "application/vnd.github+json"}
+
+
+def append_daily(path, rows, message):
+    """One file per day with every run's rows (id,t,views,likes,comments), for cheap loading."""
+    repo, h = _gh()
+    for _ in range(3):
+        g = httpx.get(f"https://api.github.com/repos/{repo}/contents/{path}", headers=h, timeout=60)
+        sha, old = None, b""
+        if g.status_code == 200:
+            sha = g.json()["sha"]
+            raw = httpx.get(f"https://api.github.com/repos/{repo}/contents/{path}", timeout=60,
+                            headers={**h, "accept": "application/vnd.github.raw"}).content
+            old = gzip.decompress(raw)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        if not old:
+            w.writerow(["id", "t", "views", "likes", "comments"])
+        w.writerows(rows)
+        body = {"message": message, "content": base64.b64encode(gzip.compress(old + buf.getvalue().encode(), mtime=0)).decode()}
+        if sha:
+            body["sha"] = sha
+        r = httpx.put(f"https://api.github.com/repos/{repo}/contents/{path}", headers=h, json=body, timeout=60)
+        if r.status_code in (200, 201):
+            return
+    sys.exit("daily append failed")
+
+
 def put(path, data, message):
-    repo, token = os.environ["DATA_REPO"], os.environ["DATA_TOKEN"]
-    r = httpx.put(f"https://api.github.com/repos/{repo}/contents/{path}", timeout=60,
-                  headers={"authorization": f"Bearer {token}", "accept": "application/vnd.github+json"},
+    repo, h = _gh()
+    r = httpx.put(f"https://api.github.com/repos/{repo}/contents/{path}", timeout=60, headers=h,
                   json={"message": message, "content": base64.b64encode(data).decode()})
     if r.status_code not in (200, 201):
         sys.exit(f"write failed: HTTP {r.status_code}")
