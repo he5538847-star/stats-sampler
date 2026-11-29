@@ -1,0 +1,23 @@
+name: sample
+on:
+  schedule:
+    - cron: "3 * * * *"
+  workflow_dispatch:
+    inputs:
+      full: {description: "include the 30-day set", default: "0"}
+concurrency: {group: sample, cancel-in-progress: false}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q httpx cryptography
+      - run: python sampler.py
+        env:
+          SAMPLER_CONFIG: ${{ secrets.SAMPLER_CONFIG }}
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          DATA_REPO: ${{ secrets.DATA_REPO }}
+          FULL: ${{ github.event.inputs.full }}
