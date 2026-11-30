@@ -88,6 +88,10 @@ class Upstream:
         return None
 
 
+ADDED = {}
+CAT = {}  # id -> category title, from listings (韓漫 / 單本 / 同人 / 短篇 ...)
+
+
 def listing(up, order, limit=None, since=None):
     """Ids from a listing order: the first `limit`, or every item added on/after `since`
     (pages are scanned until fewer than a fifth of a page is that recent)."""
@@ -96,6 +100,8 @@ def listing(up, order, limit=None, since=None):
         d = up.get(CFG["list_path"], page=page, c="", o=order) or {}
         items = d.get("content") or []
         ids = [str(i.get("id")) for i in items]
+        for i in items:
+            CAT[str(i.get("id"))] = ((i.get("category") or {}).get("title") or "")
         if not ids or ids == prev:
             break
         prev = ids
@@ -104,6 +110,8 @@ def listing(up, order, limit=None, since=None):
             if len(out) >= limit:
                 return out[:limit]
             continue
+        for i in items:
+            ADDED[str(i.get("id"))] = str(i.get("adddate") or "")
         fresh = [str(i.get("id")) for i in items if str(i.get("adddate") or "") >= since]
         out.extend(fresh)
         if len(fresh) < len(items) / 5:
@@ -124,7 +132,13 @@ def main():
     recent_cut = (now - timedelta(hours=48)).date().isoformat()
     month_cut = (now - timedelta(days=30)).date().isoformat()
     full = now.hour % 12 == 0 or os.environ.get("FULL") == "1"
-    newest = listing(up, "mr", since=month_cut if full else recent_cut)
+    week_cut = (now - timedelta(days=7)).date().isoformat()
+    newest = listing(up, "mr", since=month_cut if full else week_cut)
+    # 7-day tier: new non-韩漫 works (同人/单本/短篇) every hour so they get 24h/7d deltas;
+    # 韩漫 older than 48 h are sampled every 3rd hour only (they dominate the list and are
+    # also covered by the hot tier), which pays for the extra calls at the same pace.
+    def keep(i):
+        return full or "韓漫" not in CAT.get(i, "") or now.hour % 3 == 0 or ADDED.get(i, "") >= recent_cut
     # The weekly/daily orders now return only a handful of items; top up from the monthly and
     # all-time most-viewed lists so the hot tier really holds HOT works.
     hot, have = [], set()
@@ -135,6 +149,8 @@ def main():
             if i not in have and len(hot) < HOT:
                 have.add(i); hot.append(i)
     seen, ids = set(), []
+    newest = [i for i in newest if keep(i)]
+    hot = [i for i in hot if "韓漫" not in CAT.get(i, "") or now.hour % 3 == 0 or full]
     for i in hot + newest:
         if i and i not in seen:
             seen.add(i); ids.append(i)
