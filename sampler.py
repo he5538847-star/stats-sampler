@@ -125,7 +125,15 @@ def main():
     month_cut = (now - timedelta(days=30)).date().isoformat()
     full = now.hour % 12 == 0 or os.environ.get("FULL") == "1"
     newest = listing(up, "mr", since=month_cut if full else recent_cut)
-    hot = listing(up, CFG.get("hot_order", "mv_w"), limit=HOT)
+    # The weekly/daily orders now return only a handful of items; top up from the monthly and
+    # all-time most-viewed lists so the hot tier really holds HOT works.
+    hot, have = [], set()
+    for order in (CFG.get("hot_order", "mv_w"), "mv_m", "mv"):
+        if len(hot) >= HOT:
+            break
+        for i in listing(up, order, limit=HOT):
+            if i not in have and len(hot) < HOT:
+                have.add(i); hot.append(i)
     seen, ids = set(), []
     for i in hot + newest:
         if i and i not in seen:
