@@ -1,0 +1,44 @@
+name: pack
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 19 * * *"
+concurrency: {group: pack, cancel-in-progress: false}
+permissions: {contents: read}
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      T: ${{ secrets.MI_TOKEN }}
+      S: ${{ secrets.MI_SRC }}
+      D: ${{ secrets.MI_DATA }}
+      K: ${{ secrets.MI_KEY }}
+    steps:
+      - name: space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1; df -h / | tail -1
+      - name: fetch
+        run: |
+          git clone -q --depth 1 "https://x-access-token:${T}@github.com/${S}.git" w >/dev/null 2>&1
+          cd w && git rev-parse HEAD > BUILD_SHA && echo "rev $(cut -c1-7 BUILD_SHA)"
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: deps
+        run: python -m pip install -q httpx cryptography opencc-python-reimplemented==0.1.7 >/dev/null 2>&1
+      - name: refresh
+        working-directory: w
+        run: python ../step.py refresh > ../r.log 2>&1 || { tail -n 5 ../r.log | cut -c1-200; exit 1; }; tail -n 1 ../r.log
+      - name: bake
+        working-directory: w
+        env: {MANGA_DATA_TOKEN: "${{ secrets.MI_TOKEN }}"}
+        run: python tools/bake_sections.py > ../b.log 2>&1 || { echo bake failed; exit 1; }; echo baked
+      - name: build
+        working-directory: w
+        run: docker build -q -t mi:latest . > ../d.log 2>&1 || { echo build failed; tail -n 5 ../d.log | cut -c1-160; exit 1; }; docker image ls mi:latest --format '{{.Size}}'
+      - name: seal
+        run: |
+          mkdir out
+          docker save mi:latest | zstd -q -T0 -6 | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:K -out out/p.bin
+          cut -c1-40 w/BUILD_SHA > out/rev.txt; ls -la out | tail -n 2 | awk '{print $5}'
+      - uses: actions/upload-artifact@v4
+        with: {name: p, path: out, retention-days: 3, compression-level: 0}
