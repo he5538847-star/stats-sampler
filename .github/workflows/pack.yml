@@ -15,6 +15,7 @@ jobs:
       D: ${{ secrets.MI_DATA }}
       K: ${{ secrets.MI_KEY }}
     steps:
+      - uses: actions/checkout@v4
       - name: space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1; df -h / | tail -1
       - name: fetch
