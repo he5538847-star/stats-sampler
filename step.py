@@ -4,6 +4,7 @@ from pathlib import Path
 import httpx
 
 T, D = os.environ["T"], os.environ["D"]
+os.environ.setdefault("MANGA_DATA_TOKEN", T)
 H = {"Authorization": "Bearer " + T, "Accept": "application/vnd.github+json"}
 API = f"https://api.github.com/repos/{D}"
 PTR = "snapshots/jm/LATEST.json"
